@@ -38,16 +38,33 @@ import (
 
 var ListProcesses = ps.Processes
 
+// IsolationResult is the subset of isolation.IsolationResult needed by the MSHV runtime.
+type IsolationResult interface {
+	Pid() int
+	PPid() int
+}
+
+type DetectFunc func(vmi *v1.VirtualMachineInstance) (IsolationResult, error)
+
 type MshvVirtRuntime struct {
-	podIsolationDetector isolation.PodIsolationDetector
-	logger               *log.FilteredLogger
+	detectFn DetectFunc
+	logger   *log.FilteredLogger
 	MshvHypervisorBackend
 }
 
-func NewMshvVirtRuntime(podIsoDetector isolation.PodIsolationDetector, logger *log.FilteredLogger) *MshvVirtRuntime {
+func NewMshvVirtRuntime(logger *log.FilteredLogger) *MshvVirtRuntime {
+	return NewMshvVirtRuntimeWithDetect(
+		func(vmi *v1.VirtualMachineInstance) (IsolationResult, error) {
+			return isolation.Detect(vmi)
+		},
+		logger,
+	)
+}
+
+func NewMshvVirtRuntimeWithDetect(detectFn DetectFunc, logger *log.FilteredLogger) *MshvVirtRuntime {
 	return &MshvVirtRuntime{
-		podIsolationDetector: podIsoDetector,
-		logger:               logger,
+		detectFn: detectFn,
+		logger:   logger,
 	}
 }
 
@@ -56,7 +73,7 @@ func (m *MshvVirtRuntime) AdjustResources(vmi *v1.VirtualMachineInstance, config
 		return nil
 	}
 
-	isolationResult, err := m.podIsolationDetector.Detect(vmi)
+	isolationResult, err := m.detectFn(vmi)
 	if err != nil {
 		return err
 	}
@@ -181,7 +198,7 @@ func (m *MshvVirtRuntime) configureHousekeepingCgroup(vmi *v1.VirtualMachineInst
 var qemuProcessExecutablePrefixes = []string{"qemu-system"}
 
 // getQEMUProcess encapsulates and exposes the logic to retrieve the QEMU process ID
-func getQEMUProcess(r isolation.IsolationResult) (ps.Process, error) {
+func getQEMUProcess(r IsolationResult) (ps.Process, error) {
 	processes, err := ps.Processes()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get all processes: %v", err)

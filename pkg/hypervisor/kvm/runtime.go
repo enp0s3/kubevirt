@@ -40,15 +40,32 @@ import (
 
 var ListProcesses = ps.Processes
 
+// IsolationResult is the subset of isolation.IsolationResult needed by the KVM runtime.
+type IsolationResult interface {
+	Pid() int
+	PPid() int
+}
+
+type DetectFunc func(vmi *v1.VirtualMachineInstance) (IsolationResult, error)
+
 type KvmVirtRuntime struct {
-	podIsolationDetector isolation.PodIsolationDetector
-	logger               *log.FilteredLogger
+	detectFn DetectFunc
+	logger   *log.FilteredLogger
 	KvmHypervisorBackend
 }
 
-func NewKvmVirtRuntime(podIsoDetector isolation.PodIsolationDetector, logger *log.FilteredLogger) *KvmVirtRuntime {
+func NewKvmVirtRuntime(logger *log.FilteredLogger) *KvmVirtRuntime {
+	return NewKvmVirtRuntimeWithDetect(
+		func(vmi *v1.VirtualMachineInstance) (IsolationResult, error) {
+			return isolation.Detect(vmi)
+		},
+		logger,
+	)
+}
+
+func NewKvmVirtRuntimeWithDetect(detectFn DetectFunc, logger *log.FilteredLogger) *KvmVirtRuntime {
 	return &KvmVirtRuntime{
-		podIsolationDetector: podIsoDetector,
+		detectFn:             detectFn,
 		logger:               logger,
 		KvmHypervisorBackend: KvmHypervisorBackend{},
 	}
@@ -59,7 +76,7 @@ func (k *KvmVirtRuntime) AdjustResources(vmi *v1.VirtualMachineInstance, config 
 		return nil
 	}
 
-	isolationResult, err := k.podIsolationDetector.Detect(vmi)
+	isolationResult, err := k.detectFn(vmi)
 	if err != nil {
 		return err
 	}
@@ -127,7 +144,7 @@ func (k *KvmVirtRuntime) HandleHousekeeping(vmi *v1.VirtualMachineInstance, cgro
 }
 
 func (k *KvmVirtRuntime) affinePitThread(vmi *v1.VirtualMachineInstance) error {
-	res, err := k.podIsolationDetector.Detect(vmi)
+	res, err := k.detectFn(vmi)
 	if err != nil {
 		return err
 	}
@@ -239,7 +256,7 @@ func (k *KvmVirtRuntime) configureHousekeepingCgroup(vmi *v1.VirtualMachineInsta
 var qemuProcessExecutablePrefixes = []string{"qemu-system", "qemu-kvm"}
 
 // GetQEMUProcess encapsulates and exposes the logic to retrieve the QEMU process ID
-func GetQEMUProcess(r isolation.IsolationResult) (ps.Process, error) {
+func GetQEMUProcess(r IsolationResult) (ps.Process, error) {
 	processes, err := ps.Processes()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get all processes: %v", err)
@@ -251,7 +268,7 @@ func GetQEMUProcess(r isolation.IsolationResult) (ps.Process, error) {
 	return qemuProcess, nil
 }
 
-func KvmPitPid(r isolation.IsolationResult) (int, error) {
+func KvmPitPid(r IsolationResult) (int, error) {
 	qemuprocess, err := GetQEMUProcess(r)
 	if err != nil {
 		return -1, err

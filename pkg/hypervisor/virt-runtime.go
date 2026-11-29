@@ -26,7 +26,6 @@ import (
 	"kubevirt.io/kubevirt/pkg/hypervisor/kvm"
 	"kubevirt.io/kubevirt/pkg/hypervisor/mshv"
 	"kubevirt.io/kubevirt/pkg/virt-handler/cgroup"
-	"kubevirt.io/kubevirt/pkg/virt-handler/isolation"
 	"kubevirt.io/kubevirt/pkg/virt-launcher/virtwrap/api"
 )
 
@@ -35,11 +34,12 @@ type VirtRuntime interface {
 	AdjustResources(vmi *v1.VirtualMachineInstance, config *v1.KubeVirtConfiguration) error
 }
 
-func GetVirtRuntime(podIsolationDetector isolation.PodIsolationDetector, hypervisorName string) VirtRuntime {
+func GetVirtRuntime(hypervisorName string) VirtRuntime {
+	logger := log.Log.With("controller", "vm")
 	switch hypervisorName {
 	case v1.HyperVDirectHypervisorName:
-		return mshv.NewMshvVirtRuntime(podIsolationDetector, log.Log.With("controller", "vm"))
+		return mshv.NewMshvVirtRuntime(logger)
 	default:
-		return kvm.NewKvmVirtRuntime(podIsolationDetector, log.Log.With("controller", "vm"))
+		return kvm.NewKvmVirtRuntime(logger)
 	}
 }
