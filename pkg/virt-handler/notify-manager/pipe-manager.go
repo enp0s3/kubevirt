@@ -26,21 +26,38 @@ import (
 	v1 "kubevirt.io/api/core/v1"
 	"kubevirt.io/client-go/log"
 
+	"kubevirt.io/kubevirt/pkg/safepath"
 	"kubevirt.io/kubevirt/pkg/virt-handler/isolation"
 	"kubevirt.io/kubevirt/pkg/virt-handler/notify-server/pipe"
 	"kubevirt.io/kubevirt/pkg/vmitrait"
 )
 
-func NewPipeManager(podIsolationDetector isolation.PodIsolationDetector, virtShareDir string) *pipeManager {
+// IsolationResult is the subset of isolation.IsolationResult needed for the notify pipe.
+type IsolationResult interface {
+	MountRoot() (*safepath.Path, error)
+}
+
+type detectFunc func(vmi *v1.VirtualMachineInstance) (IsolationResult, error)
+
+func NewPipeManager(virtShareDir string) *pipeManager {
+	return newPipeManager(
+		func(vmi *v1.VirtualMachineInstance) (IsolationResult, error) {
+			return isolation.Detect(vmi)
+		},
+		virtShareDir,
+	)
+}
+
+func newPipeManager(detectFn detectFunc, virtShareDir string) *pipeManager {
 	return &pipeManager{
-		podIsolationDetector: podIsolationDetector,
-		virtShareDir:         virtShareDir,
+		detectFn:     detectFn,
+		virtShareDir: virtShareDir,
 	}
 }
 
 type pipeManager struct {
-	podIsolationDetector isolation.PodIsolationDetector
-	virtShareDir         string
+	detectFn     detectFunc
+	virtShareDir string
 }
 
 func (m *pipeManager) StartDomainNotify(domainPipeStopChan <-chan struct{}, vmi *v1.VirtualMachineInstance) error {
@@ -48,7 +65,7 @@ func (m *pipeManager) StartDomainNotify(domainPipeStopChan <-chan struct{}, vmi 
 }
 
 func (m *pipeManager) startDomainNotifyPipe(domainPipeStopChan <-chan struct{}, vmi *v1.VirtualMachineInstance) error {
-	res, err := m.podIsolationDetector.Detect(vmi)
+	res, err := m.detectFn(vmi)
 	if err != nil {
 		return fmt.Errorf("failed to detect isolation for launcher pod when setting up notify pipe: %v", err)
 	}
