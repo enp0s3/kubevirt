@@ -598,7 +598,6 @@ func (app *virtHandlerApp) Run() {
 	defer close(doneCh)
 
 	consoleHandler := rest.NewConsoleHandler(
-		podIsolationDetector,
 		vmiSourceInformer.GetStore(),
 		vsock.NewDefaultDialer(app.vsockClientCertManager, app.caManager),
 	)

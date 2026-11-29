@@ -27,28 +27,34 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	gomock "go.uber.org/mock/gomock"
 
+	v1 "kubevirt.io/api/core/v1"
 	"kubevirt.io/client-go/api"
 
 	"kubevirt.io/kubevirt/pkg/safepath"
 	"kubevirt.io/kubevirt/pkg/unsafepath"
-	"kubevirt.io/kubevirt/pkg/virt-handler/isolation"
 )
 
 var _ = Describe("Console handler", func() {
 	var (
-		ctrl                  *gomock.Controller
-		mockIsolationDetector *isolation.MockPodIsolationDetector
-		mockIsolationResult   *isolation.MockIsolationResult
-		handler               *ConsoleHandler
+		detectFn     detectFunc
+		detectFnErr  error
+		mountRoot    *safepath.Path
+		mountRootErr error
+		handler      *ConsoleHandler
 	)
 
 	BeforeEach(func() {
-		ctrl = gomock.NewController(GinkgoT())
-		mockIsolationDetector = isolation.NewMockPodIsolationDetector(ctrl)
-		mockIsolationResult = isolation.NewMockIsolationResult(ctrl)
-		handler = NewConsoleHandler(mockIsolationDetector, nil, nil)
+		detectFnErr = nil
+		mountRoot = nil
+		mountRootErr = nil
+		detectFn = func(_ *v1.VirtualMachineInstance) (IsolationResult, error) {
+			if detectFnErr != nil {
+				return nil, detectFnErr
+			}
+			return &fakeIsolationResult{root: mountRoot, err: mountRootErr}, nil
+		}
+		handler = newConsoleHandler(detectFn, nil, nil)
 	})
 
 	Describe("getUnixSocketPath", func() {
@@ -67,8 +73,7 @@ var _ = Describe("Console handler", func() {
 
 			root, err := safepath.JoinAndResolveWithRelativeRoot(tmpDir)
 			Expect(err).ToNot(HaveOccurred())
-			mockIsolationDetector.EXPECT().Detect(vmi).Return(mockIsolationResult, nil)
-			mockIsolationResult.EXPECT().MountRoot().Return(root, nil)
+			mountRoot = root
 
 			p, err := handler.getUnixSocketPath(vmi, "virt-serial0")
 			Expect(err).ToNot(HaveOccurred())
@@ -77,7 +82,7 @@ var _ = Describe("Console handler", func() {
 
 		It("should fail when Detect returns an error", func() {
 			vmi := api.NewMinimalVMI("testvmi")
-			mockIsolationDetector.EXPECT().Detect(vmi).Return(nil, fmt.Errorf("detect failed"))
+			detectFnErr = fmt.Errorf("detect failed")
 
 			_, err := handler.getUnixSocketPath(vmi, "virt-serial0")
 			Expect(err).To(MatchError("detect failed"))
@@ -85,8 +90,7 @@ var _ = Describe("Console handler", func() {
 
 		It("should fail when MountRoot returns an error", func() {
 			vmi := api.NewMinimalVMI("testvmi")
-			mockIsolationDetector.EXPECT().Detect(vmi).Return(mockIsolationResult, nil)
-			mockIsolationResult.EXPECT().MountRoot().Return(nil, fmt.Errorf("mountroot failed"))
+			mountRootErr = fmt.Errorf("mountroot failed")
 
 			_, err := handler.getUnixSocketPath(vmi, "virt-serial0")
 			Expect(err).To(MatchError("mountroot failed"))
@@ -99,8 +103,7 @@ var _ = Describe("Console handler", func() {
 
 			root, err := safepath.JoinAndResolveWithRelativeRoot(tmpDir)
 			Expect(err).ToNot(HaveOccurred())
-			mockIsolationDetector.EXPECT().Detect(vmi).Return(mockIsolationResult, nil)
-			mockIsolationResult.EXPECT().MountRoot().Return(root, nil)
+			mountRoot = root
 
 			_, err = handler.getUnixSocketPath(vmi, "virt-serial0")
 			Expect(err).To(HaveOccurred())
@@ -124,8 +127,7 @@ var _ = Describe("Console handler", func() {
 
 			root, err := safepath.JoinAndResolveWithRelativeRoot(tmpDir)
 			Expect(err).ToNot(HaveOccurred())
-			mockIsolationDetector.EXPECT().Detect(vmi).Return(mockIsolationResult, nil)
-			mockIsolationResult.EXPECT().MountRoot().Return(root, nil)
+			mountRoot = root
 
 			_, err = handler.getUnixSocketPath(vmi, "virt-serial0")
 			Expect(err).To(HaveOccurred())
@@ -173,3 +175,12 @@ var _ = Describe("Console handler", func() {
 		})
 	})
 })
+
+type fakeIsolationResult struct {
+	root *safepath.Path
+	err  error
+}
+
+func (f *fakeIsolationResult) MountRoot() (*safepath.Path, error) {
+	return f.root, f.err
+}
