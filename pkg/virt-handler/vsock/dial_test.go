@@ -29,13 +29,10 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/mdlayher/vsock"
-	mount "github.com/moby/sys/mountinfo"
 	v1 "kubevirt.io/api/core/v1"
 
 	"kubevirt.io/kubevirt/pkg/libvmi"
 	"kubevirt.io/kubevirt/pkg/pointer"
-	"kubevirt.io/kubevirt/pkg/safepath"
-	"kubevirt.io/kubevirt/pkg/virt-handler/isolation"
 	virthandlervsock "kubevirt.io/kubevirt/pkg/virt-handler/vsock"
 	virtvsock "kubevirt.io/kubevirt/pkg/vsock"
 	"kubevirt.io/kubevirt/pkg/vsock/mode"
@@ -49,10 +46,11 @@ var _ = Describe("Dialer", func() {
 	)
 
 	var (
-		fakeIsolation *fakeIsolationDetector
-		vmi           *v1.VirtualMachineInstance
-		procPath      string
-		dialer        *virthandlervsock.Dialer
+		detectFn    func(vmi *v1.VirtualMachineInstance) (virthandlervsock.IsolationResult, error)
+		detectFnErr error
+		vmi         *v1.VirtualMachineInstance
+		procPath    string
+		dialer      *virthandlervsock.Dialer
 
 		dialFn          func(contextID, port uint32, cfg *vsock.Config) (*vsock.Conn, error)
 		dialFnCalled    bool
@@ -67,9 +65,12 @@ var _ = Describe("Dialer", func() {
 		vmi = libvmi.New()
 		vmi.Status.VSOCKCID = pointer.P(testCID)
 
-		fakeIsolation = &fakeIsolationDetector{
-			pidResult: testPid,
-			err:       nil,
+		detectFnErr = nil
+		detectFn = func(_ *v1.VirtualMachineInstance) (virthandlervsock.IsolationResult, error) {
+			if detectFnErr != nil {
+				return nil, detectFnErr
+			}
+			return &fakeIsolationResult{pid: testPid}, nil
 		}
 
 		dialFnCalled = false
@@ -87,7 +88,7 @@ var _ = Describe("Dialer", func() {
 			return nil
 		}
 
-		dialer = virthandlervsock.NewDialer(fakeIsolation,
+		dialer = virthandlervsock.NewDialer(detectFn,
 			virthandlervsock.NewServerCache(nil),
 			procPath,
 			func(pid int, fn func() error) error {
@@ -217,7 +218,7 @@ var _ = Describe("Dialer", func() {
 	Context("with invalid configuration", func() {
 		It("should return error when isolation detection fails", func() {
 			expectedErr := errors.New("isolation detection failed")
-			fakeIsolation.err = expectedErr
+			detectFnErr = expectedErr
 
 			conn, err := dialer.Dial(vmi, testPort, false)
 			Expect(err).To(MatchError(expectedErr))
@@ -330,42 +331,6 @@ type fakeIsolationResult struct {
 
 func (f *fakeIsolationResult) Pid() int {
 	return f.pid
-}
-
-func (f *fakeIsolationResult) PPid() int {
-	panic("should not be called")
-}
-
-func (f *fakeIsolationResult) PIDNamespace() string {
-	panic("should not be called")
-}
-
-func (f *fakeIsolationResult) MountRoot() (*safepath.Path, error) {
-	panic("should not be called")
-}
-
-func (f *fakeIsolationResult) MountNamespace() string {
-	panic("should not be called")
-}
-
-func (f *fakeIsolationResult) Mounts(_ mount.FilterFunc) ([]*mount.Info, error) {
-	panic("should not be called")
-}
-
-type fakeIsolationDetector struct {
-	pidResult int
-	err       error
-}
-
-func (f *fakeIsolationDetector) Detect(_ *v1.VirtualMachineInstance) (isolation.IsolationResult, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	return &fakeIsolationResult{pid: f.pidResult}, nil
-}
-
-func (f *fakeIsolationDetector) DetectForSocket(_ string) (isolation.IsolationResult, error) {
-	panic("should not be called")
 }
 
 type fakeTLSConn struct {

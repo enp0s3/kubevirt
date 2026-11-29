@@ -48,17 +48,24 @@ type TLSConn interface {
 
 type tlsWrapperFunc func(conn net.Conn) TLSConn
 
+// IsolationResult is the subset of isolation.IsolationResult needed for dialing.
+type IsolationResult interface {
+	Pid() int
+}
+
+type detectFunc func(vmi *v1.VirtualMachineInstance) (IsolationResult, error)
+
 type Dialer struct {
-	isolationDetector isolation.PodIsolationDetector
-	servers           *ServerCache
-	procPath          string
-	netnsDoFn         netnsDoFunc
-	dialFn            vsockDialFunc
-	tlsWrapperFn      tlsWrapperFunc
+	detectFn     detectFunc
+	servers      *ServerCache
+	procPath     string
+	netnsDoFn    netnsDoFunc
+	dialFn       vsockDialFunc
+	tlsWrapperFn tlsWrapperFunc
 }
 
 func NewDialer(
-	isolationDetector isolation.PodIsolationDetector,
+	detectFn detectFunc,
 	serverCache *ServerCache,
 	procPath string,
 	netnsFn netnsDoFunc,
@@ -66,21 +73,23 @@ func NewDialer(
 	tlsWrapperFn tlsWrapperFunc,
 ) *Dialer {
 	return &Dialer{
-		isolationDetector: isolationDetector,
-		servers:           serverCache,
-		procPath:          procPath,
-		dialFn:            dialFn,
-		netnsDoFn:         netnsFn,
-		tlsWrapperFn:      tlsWrapperFn,
+		detectFn:     detectFn,
+		servers:      serverCache,
+		procPath:     procPath,
+		dialFn:       dialFn,
+		netnsDoFn:    netnsFn,
+		tlsWrapperFn: tlsWrapperFn,
 	}
 }
 
 func NewDefaultDialer(
-	isolationDetector isolation.PodIsolationDetector,
 	certManager certificate.Manager,
 	caManager kvtls.ClientCAManager,
 ) *Dialer {
-	return NewDialer(isolationDetector,
+	return NewDialer(
+		func(vmi *v1.VirtualMachineInstance) (IsolationResult, error) {
+			return isolation.Detect(vmi)
+		},
 		NewServerCache(caManager),
 		mode.DefaultProcPath,
 		func(pid int, fn func() error) error { return netns.New(pid).Do(fn) },
@@ -105,7 +114,7 @@ func (d *Dialer) Dial(vmi *v1.VirtualMachineInstance, port uint32, useTLS bool) 
 		return nil, fmt.Errorf("VSOCK is not enabled for the VM")
 	}
 
-	isolationRes, err := d.isolationDetector.Detect(vmi)
+	isolationRes, err := d.detectFn(vmi)
 	if err != nil {
 		return nil, fmt.Errorf("failed to detect pod isolation: %w", err)
 	}
